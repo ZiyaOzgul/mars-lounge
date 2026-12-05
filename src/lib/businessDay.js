@@ -10,8 +10,10 @@
 //   ...──┬──────────┬──────────┬───────────▶
 //        C1         C2         C3        (açık dilim)
 //
-// Bir dilimin "etiket günü", BAŞLANGICININ yerel takvim tarihidir. Yani
-// 5 Eylül 10:00'da başlayıp 6 Eylül 02:00'da kapanan dilim "5 Eylül"dür.
+// Bir dilimin "etiket günü", başlangıcındaki kapanış + 6 saatin yerel
+// tarihidir (bkz. labelForClosure). 23:50'de kapatılan günün ardından
+// başlayan dilim ertesi gündür; 02:10'da kapatılanın ardından başlayan aynı
+// gündür; unutulup sabah 11:01'de yapılan kapanıştan sonraki de aynı gündür.
 //
 // Hiç kapanış kaydı yoksa (yeni kurulum, ya da özelliğin açılmasından önceki
 // geçmiş) takvim gününe düşülür — eski davranış korunur.
@@ -62,8 +64,31 @@ export function segmentsFrom(closuresAsc) {
  * tarihler takvim gününe düşer — eski davranış, doğru olan da bu.
  */
 export function labelDateOf(seg) {
-  if (seg.start) return localDateStr(seg.start)
+  // Baslangictaki kapanisa gore — bkz. labelForClosure.
+  if (seg.start) return labelForClosure(seg.start)
   return null
+}
+
+// Kapanisin etiketledigi gun icin kaydirma. Dilimin etiketi eskiden
+// BASLANGICININ (yani bir onceki kapanisin) takvim tarihiydi. Gun gece
+// yarisindan ONCE kapatilinca (23:50) ertesi gunun dilimi onceki gunun adini
+// aliyordu: 3 Aralik 23:50 kapanisindan sonraki 4 Aralik satislari "3
+// Aralik"a yazildi, 4 Aralik takvim gunune dustu, "Dun" bos geldi (5 Aralik
+// 2026). Gercek kapanislar 23:21–03:15 arasinda, bir kez de unutulup ertesi
+// sabah 11:01'de yapildi. +6 saat: 18:00 ve sonrasindaki kapanistan sonra
+// baslayan dilim ERTESI gunun, oncesindeki ayni gunun adini alir — hepsine
+// uyuyor. localDb.js _businessDayOf ayni kurali tekrarlar.
+export const LABEL_SHIFT_HOURS = 6
+
+/** Bir kapanis aninin ardindan baslayan dilimin etiket tarihi. */
+export function labelForClosure(iso) {
+  return localDateStr(new Date(new Date(iso).getTime() + LABEL_SHIFT_HOURS * 3_600_000))
+}
+
+/** YYYY-MM-DD'den bir gün önce. */
+function prevDateStr(ds) {
+  const [y, m, d] = ds.split('-').map(Number)
+  return localDateStr(new Date(y, m - 1, d - 1))
 }
 
 /**
@@ -147,10 +172,19 @@ export function businessRange(tabId, closuresAsc = [], now = new Date(), customD
       const ds = localDateStr(y)
       return [localDayStartIso(ds), localDayEndIso(ds)]
     }
+    // "Dün" = bugünün iş gününden bir önceki etiketli gün. Eskiden son iki
+    // kapanış arasıydı: "Günü Bitir" iki kez basılınca (5 Aralık 2026,
+    // 7 sn arayla) dün 7 saniyelik boş bir dilim oluyordu. Etikete göre
+    // seçilince aynı güne düşen tüm dilimler birleşir.
     const last = closures[closures.length - 1]
-    const prev = closures.length > 1 ? closures[closures.length - 2] : null
-    // Tek kapanış varsa, önceki gün o kapanışın gününün başından itibarendir
-    return [prev ?? localDayStartIso(localDateStr(last)), last]
+    // Bugün: açık dilimin etiketi. Gün 30 saatten uzun süredir kapatılmamışsa
+    // (unutulmuş) açık dilim eski bir güne ait olur — o zaman saate göre:
+    // 06:00'dan önce hâlâ önceki gün sayılır.
+    const stale = (now.getTime() - new Date(last).getTime()) > 30 * 3_600_000
+    const today = stale
+      ? localDateStr(new Date(now.getTime() - LABEL_SHIFT_HOURS * 3_600_000))
+      : labelForClosure(last)
+    return rangeForDate(prevDateStr(today), closures)
   }
 
   if (tabId === 'day') {
@@ -184,5 +218,5 @@ export function businessDayOf(iso, closuresAsc = []) {
     if (c <= iso) start = c
     else break
   }
-  return localDateStr(start)
+  return labelForClosure(start)
 }

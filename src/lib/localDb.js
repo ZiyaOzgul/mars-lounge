@@ -2076,6 +2076,17 @@ export function getLastDayClosure() {
 export async function insertDayClosure(closedBy = null, closedAt = null) {
   requireDb()
   const iso = closedAt || new Date().toISOString()
+  // Mukerrer kapanis korumasi: 10 dakika icinde ikinci "Günü Bitir" yok
+  // sayilir. 5 Aralik 2026'da 7 sn arayla iki kapanis yazildi ve aradaki
+  // bos dilim "Dun" raporunu bosaltti. Yalnizca bu cihazin elle bastigi
+  // kapanis icin (closedAt verilmemis); uzaktan gelenlere dokunulmaz.
+  if (!closedAt) {
+    const last = getLastDayClosure()
+    if (last && Math.abs(new Date(iso).getTime() - new Date(last).getTime()) < 10 * 60_000) {
+      console.warn('[DayClosure] son kapanıştan 10 dk geçmedi — ikinci kapanış yazılmadı', last)
+      return { localId: null, closedAt: last, duplicate: true }
+    }
+  }
   const localId = `dc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   db.run(
     'INSERT INTO day_closures (id, local_id, closed_at, closed_by, is_synced) VALUES (?, ?, ?, ?, 0)',
@@ -2194,7 +2205,8 @@ function _businessDayOf(iso, closuresAsc = []) {
     if (c <= iso) start = c
     else break
   }
-  return asLocal(start)
+  // businessDay.js labelForClosure ile AYNI kural: kapanis + 6 saat.
+  return asLocal(new Date(start).getTime() + 6 * 3_600_000)
 }
 
 // ── Veresiye ve ciro ──────────────────────────────────────────────

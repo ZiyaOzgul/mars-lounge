@@ -606,6 +606,33 @@ supabase/actions.ts` `notes`'u `order_items`'a hiç yazmıyordu (30 günde
 sunucuda sıfır not). `note: item.notes?.trim() || null` eklendi. Kasa
 `order_items.note`'u zaten çekip QR onayı/masa/ödeme ekranında gösteriyor.
 
+### "Dün" boş, gün cirosu yanlış, QR notu hâlâ gelmiyor (5 Aralık 2026, v1.8.8)
+
+**Ciro.** Formül doğruydu (4 Aralık takvim günü 14.720 − 390 veresiye =
+14.330, kullanıcının gördüğü sayı birebir), ARALIK yanlıştı. Dilim etiketi
+başlangıç kapanışının takvim tarihiydi; 3 Aralık 23:50'de kapatılınca 4
+Aralık vardiyası "3 Aralık" adını aldı, 4 Aralık seçilince takvim gününe
+düşüldü (gece 00:37–03:14 satışları dışarıda kaldı). Ayrıca 5 Aralık 03:15'te
+"Günü Bitir" 7 sn arayla iki kez basıldı; "Dün" son iki kapanış arası olduğu
+için 7 sn'lik boş dilim döndü. Düzeltme (`src/lib/businessDay.js`):
+- Etiket = kapanış + 6 saatin tarihi (`labelForClosure`). Sunucudaki 8
+  gerçek kapanışla test edildi, hepsi doğru güne düşüyor. `localDb.js
+  _businessDayOf` aynı kuralı tekrarlar.
+- "Dün" = bugünün etiketinden bir önceki günün `rangeForDate`'i (aynı güne
+  düşen dilimler birleşir). Gün 30 saattir kapatılmadıysa saate göre.
+- `insertDayClosure`: 10 dk içindeki ikinci elle kapanış yazılmaz.
+- Doğru vardiya cirosu (brüt − veresiye + tahsil edilen veresiye): 29 Kas
+  16.920, 30 Kas 12.575, 1 Ara 14.285, 2 Ara 14.479, 3 Ara 21.030, 4 Ara
+  17.510. Kullanıcının "3 Aralık 65.000" rakamı hiçbir aralıkla birebir
+  üretilemedi (ay başından bugüne 67.304); ekran bilgisi bekleniyor.
+- Sunucuda 5 Aralık'taki çift kapanış (id 103/104) duruyor; yeni kuralla
+  zararsız, silinmedi.
+
+**QR notu.** Web 27 Kasım'dan beri `note` gönderiyor (loglarda `columns=...note`),
+ama kasa QR siparişini çekerken `note`'u SEÇMİYOR ve `note: ''` yazıyordu
+(`Tables.jsx enqueuePendingOrder`). Onaydan sonra kalıcılaştırma boş notu
+sunucudaki notun üzerine yazıyordu. Artık `note` seçilip taşınıyor.
+
 ### Açık kalan mimari soru: kaynak Supabase mi olmalı
 
 Üç uygulama (masaüstü kasa, QR menü, mobil) aynı Supabase'e bağlı. Öneri,

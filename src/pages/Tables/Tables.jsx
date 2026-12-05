@@ -226,7 +226,10 @@ function Tables() {
       // (unit_price varyantin fiyati), kaybolan yalnizca ad bilgisiydi.
       const { data, error } = await supabase
         .from('order_items')
-        .select('id, quantity, unit_price, variant_id, products(name), product_variants(name), order_item_modifiers(id, modifier_id, name, price_delta, quantity)')
+        // note SART: musterinin QR'da yazdigi urun notu. Secilmeyince onay
+        // ekraninda gorunmuyor, onaydan sonra masaya bos notla yaziliyor ve
+        // kalicilastirma sunucudaki notun uzerine bos yaziyordu.
+        .select('id, quantity, unit_price, variant_id, note, products(name), product_variants(name), order_item_modifiers(id, modifier_id, name, price_delta, quantity)')
         .eq('order_id', newOrder.id)
       if (error) { console.warn('[QR-DEBUG] order_items query error:', error); return null }
       return data
@@ -248,7 +251,7 @@ function Tables() {
           variantId: item.variant_id ?? null,
           qty:       item.quantity,
           unitPrice: item.unit_price,
-          note:      '',
+          note:      item.note ?? '',
           modifiers: (item.order_item_modifiers ?? []).map(m => ({
             id:         m.id,
             modifierId: m.modifier_id ?? null,
