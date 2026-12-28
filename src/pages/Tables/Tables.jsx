@@ -4,7 +4,7 @@ import {
   saveCompletedOrder,
   ensurePersistedActiveOrder, getPaidItemIds, getOrderTotalPaid,
   setOrderStatus, consumeIngredients, moveOrderToTable, completeActiveOrder,
-  getAllActiveOrders, deleteActiveOrderCascade,
+  getAllActiveOrders, deleteActiveOrderCascade, hasActiveOrderForGroup,
   getDayClosures, insertDayClosure,
   isDbInitialized,
   getAllTableLabels,
@@ -995,7 +995,16 @@ function Tables() {
     const groups = scopeGroupLocalId
       ? (state?.orders ?? []).filter(o => o.localId === scopeGroupLocalId)
       : (state?.orders ?? [])
-    const hasPersisted = groups.some(g => g.persistedOrderId)
+    // Grup yerelde zaten aktif siparis olarak yazilmissa (1 sn'lik
+    // kalicilastirma) hizli yol KULLANILMAZ. Eskiden yalnizca ekrandaki
+    // persistedOrderId'ye bakiliyordu; o alan ancak ilk senkron turu bitince
+    // dolar. Masa acilip birkac saniye icinde hesabi alindiginda (hizli satis)
+    // sunucuya gonderilmekte olan aktif kayit gorulmuyor, yerelden siliniyor,
+    // sunucuda 'active' kaliyordu → sonraki senkron masayi geri getiriyordu.
+    // Kasiyer ya iptal ediyor ya da ikinci kez tahsil ediyordu (Aralik'ta 18
+    // hayalet iptal, 5 cift tahsilat / ₺950). Normal yol ayni tek satiri
+    // tamamlar; ikiz siparis olusmaz.
+    const hasPersisted = groups.some(g => g.persistedOrderId || hasActiveOrderForGroup(g.localId))
 
     if (transactionData.isFullPayment && !hasPersisted) {
       // ── Fast path ──

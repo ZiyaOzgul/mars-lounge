@@ -1005,7 +1005,11 @@ export function AppProvider({ children }) {
       }
       for (const o of getAllActiveOrders()) {
         if (liveGroupIds.has(String(o.local_id)) || o.totalPaid > 0) continue
-        if (o.remote_id == null) {
+        // remote_id bos olsa bile o an bir senkron turu bu satiri gonderiyor
+        // olabilir: silersek yanit gelince sunucuda 'active' bir yetim kalir
+        // ve sonraki cekmede masa geri gelir. Senkron surerken silmek yerine
+        // iptal isaretle; tur bitince iptal de sunucuya gider.
+        if (o.remote_id == null && !isSyncingRef.current) {
           await deleteActiveOrderCascade(o.id) // never left this device — no trace needed
         } else {
           await setOrderStatus(o.id, 'cancelled') // propagates to Supabase on next push

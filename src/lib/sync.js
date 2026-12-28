@@ -540,7 +540,7 @@ export async function syncToSupabase(log = null) {
     }
 
     if (!error && data) {
-      await markOrderSynced(id, data.id)
+      await markOrderSynced(id, data.id, { status, total, closed_at, payment_method, discount, table_id })
       notePushed('orders', data.id)
       synced.orders++
       ok(`[Sync] ✓ Sipariş: ₺${total} | ${payment_method} | ${status} (remote:${data.id})`)

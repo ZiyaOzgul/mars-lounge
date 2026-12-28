@@ -1876,9 +1876,41 @@ export function getUnsyncedOrderItems() {
   return res.length ? res[0].values : []
 }
 
-export async function markOrderSynced(id, remoteId) {
-  db.run('UPDATE orders SET is_synced = 1, remote_id = ? WHERE id = ?', [remoteId, id])
+// pushed: sunucuya giden satirin anlik goruntusu. Istek yoldayken satir
+// degistiyse (or. hizli satista masa o saniyelerde kapatildi: active ->
+// completed) is_synced=1 yazmak o degisikligi sessizce yutuyordu — sunucu
+// 'active' kaliyor, siparis bir sonraki senkronda masaya geri geliyordu.
+// Artik yalnizca gonderilenle ayni kaldiysa "gonderildi" sayiyoruz; remote_id
+// her durumda yaziliyor ki bir sonraki tur UPDATE ile gitsin.
+export async function markOrderSynced(id, remoteId, pushed = null) {
+  if (!pushed) {
+    db.run('UPDATE orders SET is_synced = 1, remote_id = ? WHERE id = ?', [remoteId, id])
+  } else {
+    db.run(
+      `UPDATE orders SET remote_id = ?,
+              is_synced = CASE WHEN status = ?
+                                AND IFNULL(total, 0) = ?
+                                AND IFNULL(closed_at, '') = ?
+                                AND IFNULL(payment_method, '') = ?
+                                AND IFNULL(discount, 0) = ?
+                                AND IFNULL(table_id, -1) = ?
+                               THEN 1 ELSE is_synced END
+       WHERE id = ?`,
+      [remoteId, pushed.status, Number(pushed.total) || 0, pushed.closed_at ?? '',
+       pushed.payment_method ?? '', Number(pushed.discount) || 0,
+       pushed.table_id ?? -1, id]
+    )
+  }
   await persistDb()
+}
+
+// Hizli yol karari icin: bu grup yerelde zaten kalicilastirilmis (ve belki
+// sunucuya gonderilmis) bir aktif siparis olarak duruyor mu?
+export function hasActiveOrderForGroup(groupLocalId) {
+  requireDb()
+  if (groupLocalId == null) return false
+  const res = db.exec("SELECT 1 FROM orders WHERE local_id = ? AND status = 'active' LIMIT 1", [String(groupLocalId)])
+  return !!(res.length && res[0].values.length)
 }
 
 export function markOrderItemSynced(id) {

@@ -93,6 +93,12 @@ function AppShell() {
                 Çıkış yap
               </button>
             )}
+            <span className="db-error-banner__detail">
+              Ayrıntı: {authFailure.context || 'bilinmiyor'}
+              {authFailure.code ? ` · kod ${authFailure.code}` : ''}
+              {authFailure.at ? ` · ${new Date(authFailure.at).toLocaleTimeString('tr-TR')}` : ''}
+              {authFailure.message ? ` · ${String(authFailure.message).slice(0, 140)}` : ''}
+            </span>
           </div>
         )}
         {/* Sunucu ulaşılamıyor (kota kilidi / sunucu hatası / ağ). Kasiyeri

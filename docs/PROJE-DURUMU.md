@@ -633,6 +633,45 @@ ama kasa QR siparişini çekerken `note`'u SEÇMİYOR ve `note: ''` yazıyordu
 (`Tables.jsx enqueuePendingOrder`). Onaydan sonra kalıcılaştırma boş notu
 sunucudaki notun üzerine yazıyordu. Artık `note` seçilip taşınıyor.
 
+### Kapatılan masa geri geliyor, çift tahsilat (29 Aralık 2026, v1.8.9)
+
+**Belirti.** "Masayı kapatınca bazen geri geliyor." Sunucuda 1 Aralık'tan beri
+18 iptal, 2 dk içinde açılmış aynı kalemli bir tamamlanmış siparişin ikizi
+(ör. #6036 iptal / #6037 tahsil, masa 2, 20:02:52–54). 5 ikiz ise ikinci kez
+TAHSİL edilmiş olarak kapanmış: #4937/4938, #5440/5441, #5625/5626,
+#5853/5854, #5986/5987, toplam ₺950 fazla ciro. Hepsi hızlı satış: masa
+açılıp 1–3 sn içinde hesap alınmış.
+
+**Neden.** 1 sn'lik kalıcılaştırma (`materializeOpenTables`) masayı aktif
+sipariş olarak yazıp sunucuya gönderiyor. Ekrandaki grup `persistedOrderId`'yi
+ancak gönderim + çekim + birleştirme bitince öğreniyor. O aralıkta tahsil
+edilince `applyPaymentTxInner` hızlı yola giriyordu: yeni bir tamamlanmış
+sipariş yazıyor, yerel aktif kaydı `deleteActiveOrderCascade` ile siliyor,
+ama sunucudaki aktif kopyayı tanımadığı için kapatmıyordu. Sonraki çekim
+yetimi yeni bir aktif sipariş olarak indirip masaya geri koyuyordu. Kasiyer ya
+iptal ediyor ya da yeniden tahsil ediyordu. Ek olarak `markOrderSynced`
+istek yoldayken yapılan değişikliği (active → completed) koşulsuz
+`is_synced=1` ile yutuyordu.
+
+**Düzeltme.**
+- `Tables.jsx`: yerelde grubun aktif kaydı varsa (`hasActiveOrderForGroup`)
+  hızlı yol kullanılmaz; normal yol aynı tek satırı tamamlar.
+- `localDb.markOrderSynced(id, remoteId, pushed)`: yalnızca gönderilenle aynı
+  kaldıysa `is_synced=1`; `remote_id` her durumda yazılır.
+- `AppContext.materializeOpenTables`: senkron sürerken remote_id'siz hayalet
+  kayıt silinmez, `cancelled` işaretlenir.
+- Kırmızı oturum uyarısı artık bağlamı, kodu ve saati küçük yazıyla gösteriyor
+  (kasiyerin fotoğrafından neden okunabilsin). Uyarının kendisi bu sürümde
+  çözülmedi: Supabase MCP yetkisi düşük olduğu için auth logları okunamadı.
+  Şüpheliler: eski 1.6.0 kurulumunun aynı oturumu paylaşması (aynı
+  userData → refresh token yeniden kullanımı) ve aynı hesapla mobil/webden
+  `signOut()` (global) yapılması.
+- Gerçek kod ile Node testi: yoldayken kapanan sipariş tekrar gönderiliyor,
+  değişmeyen sipariş eskisi gibi işaretleniyor.
+
+**Açık:** ₺950'lik 5 çift tahsilat verisi düzeltilmedi; kullanıcı kararı
+bekleniyor.
+
 ### Açık kalan mimari soru: kaynak Supabase mi olmalı
 
 Üç uygulama (masaüstü kasa, QR menü, mobil) aynı Supabase'e bağlı. Öneri,
@@ -686,6 +725,10 @@ düzenlemenin kapanması kasa için davranış değişikliği.
       #2557 — ₺4.845, veresiye payı en az ₺4.490). Deftere eklenirse 3 Ekim
       cirosu veresiye payı kadar düşer ve borç defterde görünür. Borçlu adları
       bilinmiyor.
+- [ ] **Aralık'taki 5 çift tahsilat (₺950)** — #4937, #5440, #5625, #5853,
+      #5986 hayalet ikizin ikinci kez tahsil edilmiş hali. Para gerçekten
+      iki kez alınmadıysa kasadan iptal edilmeli; bkz. "Kapatılan masa geri
+      geliyor".
 
 ## Bu projede öğrenilen çalışma kuralları
 
