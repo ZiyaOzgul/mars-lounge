@@ -661,16 +661,49 @@ istek yoldayken yapılan değişikliği (active → completed) koşulsuz
 - `AppContext.materializeOpenTables`: senkron sürerken remote_id'siz hayalet
   kayıt silinmez, `cancelled` işaretlenir.
 - Kırmızı oturum uyarısı artık bağlamı, kodu ve saati küçük yazıyla gösteriyor
-  (kasiyerin fotoğrafından neden okunabilsin). Uyarının kendisi bu sürümde
-  çözülmedi: Supabase MCP yetkisi düşük olduğu için auth logları okunamadı.
-  Şüpheliler: eski 1.6.0 kurulumunun aynı oturumu paylaşması (aynı
-  userData → refresh token yeniden kullanımı) ve aynı hesapla mobil/webden
-  `signOut()` (global) yapılması.
+  (kasiyerin fotoğrafından neden okunabilsin). Uyarının asıl nedeni aşağıdaki
+  bölümde.
 - Gerçek kod ile Node testi: yoldayken kapanan sipariş tekrar gönderiliyor,
   değişmeyen sipariş eskisi gibi işaretleniyor.
 
 **Açık:** ₺950'lik 5 çift tahsilat verisi düzeltilmedi; kullanıcı kararı
 bekleniyor.
+
+### Kalkmayan kırmızı "OTURUM SORUNU" — gün bitirme kaydı (29 Aralık 2026, v1.8.9)
+
+**Belirti.** Kasada gün boyu kırmızı "oturum sorunu, sunucu değişikliklerinizi
+reddediyor" uyarısı. Kasiyer iki kez çıkış-giriş yaptı (12:14 ve 16:31),
+uyarı geri geldi.
+
+**Kanıt (28 Aralık loglarından).** Oturumda sorun YOK: saatlik token yenilemeleri
+hepsi 200, iki çıkış da kasanın kendi `logout?scope=local` isteği (kasiyer).
+Eski 1.6.0 ya da mobil/web kaynaklı çıkış görülmedi. Kasadan gelen TEK 4xx:
+`POST /rest/v1/day_closures` → 403, 08:56:57Z'den itibaren dakikada bir, gece
+01:00'e kadar ~700 kez. Postgres: `new row violates row-level security policy
+(USING expression) for table "day_closures"`.
+
+**Neden.** 11:56'da "Günü Bitir" basıldı; kayıt sunucuya ulaştı (201, id 127)
+ama kasada "gönderildi" işaretlenmedi (ilk yanıt kasaya ulaşmamış olmalı:
+5 sn sonraki tur aynı satırı tekrar gönderdi). Push "merge" upsert'iydi
+(ON CONFLICT DO UPDATE) ve `day_closures`'ta UPDATE politikası yok: satır
+sunucuda olduğu için her tekrar RLS 42501 ile reddedildi. Ret
+`noteWriteRejected`'i tetikleyip kırmızı uyarıyı açtı. Çıkış-giriş yerel
+kuyruğu değiştirmediği için uyarı hep geri geldi. Bu "idempotent upsert"
+kuralının (CLAUDE.md #12) UPDATE izni olmayan tek tablodaki kırılmasıdır.
+
+**Düzeltme (`sync.js`).** Kapanış `ignoreDuplicates: true` ile gidiyor
+(ON CONFLICT DO NOTHING, yalnızca INSERT politikası gerekir). Satır sunucuda
+zaten varsa kimliği `local_id` ile okunup yerelde senkron işaretleniyor ve
+uyarı kalkıyor. Gerçek bir ret (oturum kaybı) uyarıyı açmaya devam ediyor.
+Gerçek `sync.js` + `localDb` + sahte Supabase ile test: yeni kodda 14/14
+geçiyor. Eski kod 28 Aralık'taki takılmayı aynen üretiyor (8 test kalıyor).
+
+**Bilinmesi gereken:** 1.8.8'deki kasada takılı kapanış (id 127) v1.8.9
+kurulana kadar dakikada bir reddedilmeye ve uyarıyı açmaya devam eder.
+Satış verisine zararı yok; reddedilen yalnızca zaten sunucuda olan kapanış
+kaydı. Sunucu tarafında `day_closures` için staff UPDATE politikası eklenirse
+eski sürüm de bir dakika içinde kendiliğinden düzelir. Bu bir şema değişikliği
+ve kullanıcı onayı gerekir.
 
 ### Açık kalan mimari soru: kaynak Supabase mi olmalı
 
@@ -729,6 +762,10 @@ düzenlemenin kapanması kasa için davranış değişikliği.
       #5986 hayalet ikizin ikinci kez tahsil edilmiş hali. Para gerçekten
       iki kez alınmadıysa kasadan iptal edilmeli; bkz. "Kapatılan masa geri
       geliyor".
+- [ ] **`day_closures` UPDATE politikası** — eklenirse 1.8.8'deki kasanın
+      takılı kapanışı (id 127) güncellemeden düzelir ve kırmızı uyarı kalkar.
+      Şema değişikliği, kullanıcı onayı bekliyor; bkz. "Kalkmayan kırmızı
+      OTURUM SORUNU".
 
 ## Bu projede öğrenilen çalışma kuralları
 

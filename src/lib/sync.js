@@ -670,18 +670,49 @@ export async function syncToSupabase(log = null) {
   // ── Gün bitirme kayıtları ─────────────────────────────────────
   // Raporların gün sınırı bunlara dayanıyor; yerel veritabanı sıfırlanırsa
   // sınırlar kaybolmasın diye Supabase'e de yazılıyor.
+  //
+  // FIX (28 Aralık 2026): kayıt "merge" upsert'iyle gidiyordu (ON CONFLICT
+  // DO UPDATE). day_closures'ta UPDATE politikası YOK — bir kapanış sunucuya
+  // ulaşıp kasada "gönderildi" işaretlenemeyince (ilk gönderimin yanıtı
+  // kaybolunca) sonraki her tur aynı satırı güncellemeye çalıştı ve RLS
+  // 42501 ile reddetti: 13 saatte ~700 ret, kırmızı "OTURUM SORUNU" uyarısı
+  // gün boyu ekranda kaldı, çıkış-giriş de çözmedi. Kapanış bir kez yazılınca
+  // değişmez; sunucuda zaten varsa dokunmuyoruz (ignoreDuplicates → ON
+  // CONFLICT DO NOTHING, yalnızca INSERT politikası gerekir) ve kimliğini
+  // local_id ile okuyup yerelde senkron işaretliyoruz.
   for (const [id, local_id, closed_at, closed_by] of getUnsyncedDayClosures()) {
     const { data, error } = await supabase
       .from('day_closures')
-      .upsert({ local_id, closed_at, closed_by: closed_by || null }, { onConflict: 'local_id' })
+      .upsert(
+        { local_id, closed_at, closed_by: closed_by || null },
+        { onConflict: 'local_id', ignoreDuplicates: true },
+      )
       .select('id')
-      .single()
-    if (!error && data) {
-      await markDayClosureSynced(id, data.id)
-      ok(`[Sync] ✓ Gün bitirme kaydı → ${closed_at}`)
-    } else if (error) {
+    if (error) {
       err('[Sync] ✗ Gün bitirme kaydı yüklenemedi', error)
+      continue
     }
+    let remoteId = data?.[0]?.id ?? null
+    let zatenVardi = false
+    if (remoteId == null) {
+      // Çakışma: satır sunucuda zaten var, DO NOTHING hiçbir satır döndürmez.
+      const { data: found, error: findErr } = await supabase
+        .from('day_closures')
+        .select('id')
+        .eq('local_id', local_id)
+        .limit(1)
+      if (findErr) {
+        err('[Sync] ✗ Gün bitirme kaydı sunucuda aranamadı', findErr)
+        continue
+      }
+      remoteId = found?.[0]?.id ?? null
+      zatenVardi = true
+    }
+    if (remoteId == null) continue // ne eklendi ne bulundu — sonraki tur tekrar dener
+    await markDayClosureSynced(id, remoteId)
+    ok(zatenVardi
+      ? `[Sync] ✓ Gün bitirme kaydı sunucuda zaten vardı → ${closed_at} (remote:${remoteId})`
+      : `[Sync] ✓ Gün bitirme kaydı → ${closed_at}`)
   }
 
   // ── Payment items (junction) ──────────────────────────────────
