@@ -8,7 +8,7 @@ import { useApp } from '../../context/AppContext.jsx'
 import StampPanel from '../StampPanel/StampPanel.jsx'
 import { showStampToast } from '../StampToast/stampToast.js'
 import {
-  suggestedStampCount, clampStampCount, canRedeem, rewardCandidates,
+  suggestedStampCountWithReward, clampStampCount, canRedeem, rewardCandidates,
   rewardDiscountAmount, isAlreadyStampedError,
 } from '../../lib/stamps.js'
 import DiscountEditor from '../shared/DiscountEditor.jsx'
@@ -370,7 +370,12 @@ function PaymentModal({
   // yapmadan kapatilabiliyor. Yeni bir tutar girildiyse (fazla odeme) bu
   // yol devreye girmez.
   const sadeceKapat = paidSoFar > 0 && total <= PAYMENT_TOLERANCE && commitAmount === 0
-  const canComplete = sadeceKapat || (!commitOverflow && commitAmount > 0 && (
+  // Ödül TÜM hesabı karşılıyorsa (tek ürün + ücretsiz ödül) tahsil edilecek
+  // tutar 0'dır; sadeceKapat'ın aksine daha önce ödeme alınmış olması gerekmez.
+  // isFullyPaid(0, 0) true → isFullPayment/willClose true: ödül kapatma
+  // şartına takılmaz, damga ertelenmez. (Ödül ürün seçimi açıkken zaten düşer.)
+  const rewardCoversAll = !!rewardItem && total <= PAYMENT_TOLERANCE && commitAmount === 0
+  const canComplete = sadeceKapat || rewardCoversAll || (!commitOverflow && commitAmount > 0 && (
     selectionActive || mode !== 'single' || singleMethod !== 'cash' || enteredAmount >= payableTotal
   ) && (!hasVeresiye || trimmedVeresiyeName.length > 0))
 
@@ -385,7 +390,7 @@ function PaymentModal({
     ? items
     : ((table.orders ?? []).find(o => o.supabaseOrderId === customer.orderId)?.items ?? items))
   const suggestedStamps = stampsActive
-    ? suggestedStampCount(memberItems, products, categories, stampCfg.categoryIds)
+    ? suggestedStampCountWithReward(memberItems, products, categories, stampCfg.categoryIds, rewardItem)
     : 0
   const stampCountNow = stampCountEdit ?? suggestedStamps
   const stampOnNow = stampOnEdit ?? (suggestedStamps > 0)
@@ -530,7 +535,11 @@ function PaymentModal({
 
     // Mixed methods collapse to 'split', same as Tutar Gir does.
     const selMethods = new Set(paymentsToCommit.map(r => r.payment_method))
-    const selMethod = selMethods.size === 1 ? [...selMethods][0] : 'split'
+    // Yalnızca ödülün tüm hesabı karşıladığı (satırsız, ₺0) durumda 'cash':
+    // 'split' siparişler sayfasında "Bölünmüş" görünürdü. sadeceKapat aynen kalır.
+    const selMethod = selMethods.size === 1
+      ? [...selMethods][0]
+      : (rewardCoversAll && !sadeceKapat && paymentsToCommit.length === 0 ? 'cash' : 'split')
     // Ödemenin kaydedilip kaydedilmediği onComplete'in dönüşünden anlaşılır
     // (Tables.jsx: true = kaydedildi, false = kaydedilmedi). Hatayı kendi içinde
     // yakalayıp göstermesi nedeniyle promise reddedilmez.
@@ -1142,7 +1151,7 @@ function PaymentModal({
               onClick={handleComplete}
               disabled={!canCompleteFinal || submitting}
             >
-              {submitting ? 'İşleniyor…' : (sadeceKapat ? 'Masayı Kapat' : (willClose ? 'Tahsil & Kapat' : 'Tahsil Et'))}
+              {submitting ? 'İşleniyor…' : ((sadeceKapat || rewardCoversAll) ? 'Masayı Kapat' : (willClose ? 'Tahsil & Kapat' : 'Tahsil Et'))}
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="5" y1="12" x2="19" y2="12" />
                 <polyline points="12 5 19 12 12 19" />

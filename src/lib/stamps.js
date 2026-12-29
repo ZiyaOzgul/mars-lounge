@@ -58,6 +58,16 @@ export function suggestedStampCount(items, products, categories, stampCategoryId
   return clampStampCount(sum)
 }
 
+/**
+ * Ödül kullanıldıysa ücretsiz verilen ürün damga kazandırmaz: sayılan
+ * kategoridedeyse öneri 1 azalır (0'ın altına inmez).
+ */
+export function suggestedStampCountWithReward(items, products, categories, stampCategoryIds, rewardItem) {
+  const base = suggestedStampCount(items, products, categories, stampCategoryIds)
+  const minus = rewardItem && isStampCounted(rewardItem, products, categories, stampCategoryIds) ? 1 : 0
+  return Math.max(0, base - minus)
+}
+
 export function clampStampCount(n, max = STAMP_MAX_PER_GIVE) {
   const v = Math.floor(Number(n))
   if (!Number.isFinite(v) || v < 0) return 0

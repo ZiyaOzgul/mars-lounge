@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {
   suggestedStampCount, clampStampCount, canRedeem, rewardCandidates, rewardDiscountAmount,
   isAlreadyStampedError, localInputToIso, isoToLocalInput, validateStampSettings,
-  buildPromotionPayload, resolveProduct, isStampCounted,
+  buildPromotionPayload, resolveProduct, isStampCounted, suggestedStampCountWithReward,
 } from '../src/lib/stamps.js'
 
 // Kasa: yerel id'ler Supabase id'lerinden FARKLI
@@ -35,6 +35,13 @@ assert.equal(suggestedStampCount(null, products, categories, [5]), 0)
 // QR kalemi Supabase urun id'si ile gelirse
 assert.equal(resolveProduct(900, products).id, 101)
 assert.equal(isStampCounted({ productId: 900 }, products, categories, [5]), true)
+
+// Odul: sayilan kalem -1, sayilmayan 0, asla 0'in alti degil
+assert.equal(suggestedStampCountWithReward(items, products, categories, [5], items[0]), 2)
+assert.equal(suggestedStampCountWithReward(items, products, categories, [5], items[1]), 3)
+assert.equal(suggestedStampCountWithReward(items, products, categories, [5], null), 3)
+assert.equal(suggestedStampCountWithReward([{ productId: 101, qty: 1 }], products, categories, [5], { productId: 101, qty: 1 }), 0)
+assert.equal(suggestedStampCountWithReward([], products, categories, [5], items[0]), 0)
 
 assert.equal(clampStampCount(-3), 0)
 assert.equal(clampStampCount('7.9'), 7)
