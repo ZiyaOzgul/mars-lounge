@@ -783,6 +783,26 @@ yansıtılmaz, senkron kuyruğuna girmez, hataları kırmızı oturum bandına g
   üyeler). Kasa arayüzü gerçek Electron'da çalıştırılmadan yayınlandı
   (kullanıcı kararı); ilk gerçek damga/ödül denemesi kafede yapılacak.
 
+### Web "Hesabım" sayfası (29 Aralık 2026)
+
+Karşılama sayfasından giriş/kayıt yapan müşteri `/profile?table=N`'e gider
+(menüden giriş yapan menüde kalır). Sayfa: damga kartı + ödül ve seçilebilecek
+kategoriler, aktif öneriler ("Fırsatlar"), en çok içtikleri, son 10 sipariş,
+altta sabit "Masa N menüsüne geç". Öneri/favoriye dokununca
+`/menu?table=N&from=landing&product=ID` ürün penceresini açar.
+
+- **DB yükü:** kullanıcı verisi için tek istek, `my_profile_summary()`
+  (migration `20261229141308`, SECURITY INVOKER, yalnız authenticated,
+  ~1-4 KB). İstemcide sessionStorage 120 sn önbellek. Öneri/ürün/kategori/
+  ayar sunucu önbelleğinden (tüm ziyaretçiler ortak). Realtime/polling yok;
+  resim yalnızca öneri kartında 64 px (`next/image`).
+- Eski profil sayfası açılışta 3 istek atıyordu (son 20 siparişin kalemleri
+  ve ekleri iç içe dahil).
+- Aynı işte: menü başlığında ve sipariş durum sayfasında "MASA MASA 1"
+  düzeltildi (`lib/tableLabel.ts`). Garson sayfasında "Table Masa 1" hâlâ var.
+- Giriş yapmış görünüm gerçek hesapla denenmedi (canlı Supabase'e parola
+  girilmiyor); sahte verili geçici önizleme sayfasıyla doğrulandı.
+
 ### Açık kalan mimari soru: kaynak Supabase mi olmalı
 
 Üç uygulama (masaüstü kasa, QR menü, mobil) aynı Supabase'e bağlı. Öneri,
@@ -847,6 +867,13 @@ düzenlemenin kapanması kasa için davranış değişikliği.
 - [ ] **`06aeba06…` yönetici hesabı** (29 Aralık 2026) — kayıt metadatasıyla
       admin olmuş; tanınmıyorsa `customer`'a düşürülecek. Bkz. "Müşteri
       kendini yönetici yapabiliyordu".
+- [ ] **`orders` / `order_items` / `order_item_modifiers` herkese açık
+      okunuyor** (29 Aralık 2026'da fark edildi, eski) — SELECT politikası
+      `true`, anon dahil. İsim/telefon açıkta değil (`profiles` korumalı) ama
+      tüm siparişler, tutarlar ve `user_id`'ler okunabiliyor. QR sipariş durum
+      sayfası anonim okumaya dayanıyor; sıkılaştırma o sayfayı ve kasayı
+      bozmadan planlanmalı. `my_profile_summary` invoker olduğu için
+      sıkılaştırmadan etkilenmez.
 
 ## Bu projede öğrenilen çalışma kuralları
 
