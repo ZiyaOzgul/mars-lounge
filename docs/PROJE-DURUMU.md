@@ -864,9 +864,14 @@ düzenlemenin kapanması kasa için davranış değişikliği.
       takılı kapanışı (id 127) güncellemeden düzelir ve kırmızı uyarı kalkar.
       Şema değişikliği, kullanıcı onayı bekliyor; bkz. "Kalkmayan kırmızı
       OTURUM SORUNU".
-- [ ] **`06aeba06…` yönetici hesabı** (29 Aralık 2026) — kayıt metadatasıyla
-      admin olmuş; tanınmıyorsa `customer`'a düşürülecek. Bkz. "Müşteri
-      kendini yönetici yapabiliyordu".
+- [x] ~~**`06aeba06…` yönetici hesabı**~~ → kullanıcı kararıyla `customer`'a
+      düşürüldü (29 Aralık 2026). Kasanın hesabı ayrı ("Mars Lounge Admin"),
+      etkilenmedi. Personel artık: 1 admin + 2 garson.
+- [x] ~~E-posta onayı~~ → kullanıcı Supabase'te "Confirm email"i kapattı
+      (29 Aralık 2026); kayıt olan müşteri doğrudan giriş yapar. Onayı hiç
+      tamamlamamış 9 hesap (21'in 9'u — hazır e-posta servisinin saatlik
+      sınırı yüzünden onay e-postaları muhtemelen ulaşmadı) `email_confirmed_at`
+      yazılarak onaylı işaretlendi.
 - [ ] **`orders` / `order_items` / `order_item_modifiers` herkese açık
       okunuyor** (29 Aralık 2026'da fark edildi, eski) — SELECT politikası
       `true`, anon dahil. İsim/telefon açıkta değil (`profiles` korumalı) ama
