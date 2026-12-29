@@ -750,6 +750,39 @@ dokunulmadı.
 - Göç, canlıda tek işlem içinde 31 kontrolle denendi ve geri alındı, sonra
   uygulandı.
 
+### Damga kartı, web önerileri, kış teması (29 Aralık 2026, v1.9.0)
+
+Puan sistemi arayüzden kaldırıldı (veritabanı ve tetikleyiciler yerinde);
+yerine damga kartı geldi. Kasa tarafı yalnızca çevrimiçiyken çalışır, sql.js'e
+yansıtılmaz, senkron kuyruğuna girmez, hataları kırmızı oturum bandına gitmez.
+
+- **Ayarlar → Sadakat ve Web** (`LoyaltyWebSettings`): damga kartı aç/kapa,
+  hedef (2-50), ödül adı, sayılan kategoriler; web teması (`none`/`winter`);
+  web önerileri (`promotions`, `PromotionDialog`). Kategori/ürün eşlemesi
+  `remote_id` üzerinden (kasadaki `id` yerel, Date.now tabanlı). Web, ayarı en
+  geç ~1 dk içinde görür (`"use cache"`, cacheLife minutes).
+- **Ödeme ekranı** (`PaymentModal` + `StampPanel`): QR siparişindeki
+  `orders.user_id` üyeyi verir. Önerilen damga = üyenin sipariş grubundaki,
+  sayılan kategorilerdeki kalem adedi (ödül olarak verilen ürün hariç);
+  kasiyer değiştirebilir. Damga yalnızca ödeme **kaydedildikten** sonra ve
+  yalnızca hesap **kapanıyorsa** basılır (`give_stamps`, `p_order_id` = üyenin
+  uzak sipariş id'si; aynı siparişe ikinci damga sunucuda reddedilir).
+  Ödül (`redeem_stamps`) ödemeden ÖNCE ekrandaki bakiyeyle düşülür; ödeme
+  kaydedilemezse `adjust_stamps(+hedef)` ile otomatik iade. Ödül tutarı
+  seçilen kalemin TEK adet fiyatı, **indirim** olarak yazılır
+  (`orders.discount`) — eski puan gibi ödeme satırı değil, ciroya girmez.
+  Ödül hesabın tamamını karşılarsa "Masayı Kapat" ile ₺0 kapanır
+  (`payment_method='cash'`, nadir materialize yolunda `completeActiveOrder`
+  'card' yazabilir — ₺0, ciroya etkisi yok).
+- `Tables.jsx` `applyPaymentTx` artık `true`/`false` döndürüyor (ödeme
+  kaydedildi mi). Yalnızca dönüş değerleri eklendi; hesap mantığı aynı.
+- **Üyeler**: damga bakiyesi, "ödül hazır", elle damga ekle, açıklamalı düzelt.
+- Doğrulama: `scripts/stamps.test.mjs` (saf yardımcılar), eslint, vite build,
+  ve yeni bileşenlerin ağ kapalı, sahte verili sunucu tarafı çizim duman
+  testi (ödeme ekranı 5 durum, damga paneli, ayarlar, öneri penceresi,
+  üyeler). Kasa arayüzü gerçek Electron'da çalıştırılmadan yayınlandı
+  (kullanıcı kararı); ilk gerçek damga/ödül denemesi kafede yapılacak.
+
 ### Açık kalan mimari soru: kaynak Supabase mi olmalı
 
 Üç uygulama (masaüstü kasa, QR menü, mobil) aynı Supabase'e bağlı. Öneri,
