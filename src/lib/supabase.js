@@ -82,6 +82,105 @@ export async function deleteMember(uid) {
   await invokeStaffAdmin({ action: 'delete', uid })
 }
 
+// ── Damga karti + web menu (site_settings / promotions / stamp_*) ─────────
+// BILEREK syncHealth'e (noteWriteRejected) baglanmaz: bu cagrilar siparis/odeme
+// kuyrugunun parcasi degil; hatalari cagiran yerde gosterilir ve kirmizi
+// "OTURUM SORUNU" bandini tetiklemez.
+
+function requireClient() {
+  if (!supabase) throw new Error('Supabase yapılandırılmamış.')
+  return supabase
+}
+
+export async function getSiteSettings() {
+  const { data, error } = await requireClient()
+    .from('site_settings')
+    .select('stamps_enabled, stamp_goal, stamp_reward_label, stamp_category_ids, web_theme')
+    .eq('id', 1)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  return data
+}
+
+// RLS: yalnizca personel UPDATE yapabilir; yetkisiz guncelleme HATA VERMEZ,
+// 0 satiri etkiler. Bu yuzden .select() ile donen satir sayisina bakilir.
+export async function updateSiteSettings(patch) {
+  const { data, error } = await requireClient()
+    .from('site_settings')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('id', 1)
+    .select()
+  if (error) throw new Error(error.message)
+  if (!data || data.length === 0) throw new Error('Kaydedilemedi — yetkiniz yok ya da ayar satırı bulunamadı.')
+  return data[0]
+}
+
+export async function listPromotions() {
+  const { data, error } = await requireClient()
+    .from('promotions')
+    .select('*')
+    .order('sort_order', { ascending: true })
+    .order('id', { ascending: true })
+  if (error) throw new Error(error.message)
+  return data ?? []
+}
+
+export async function createPromotion(payload) {
+  const { data, error } = await requireClient().from('promotions').insert(payload).select()
+  if (error) throw new Error(error.message)
+  if (!data || data.length === 0) throw new Error('Öneri eklenemedi — yetkiniz olmayabilir.')
+  return data[0]
+}
+
+export async function updatePromotion(id, payload) {
+  const { data, error } = await requireClient()
+    .from('promotions')
+    .update({ ...payload, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .select()
+  if (error) throw new Error(error.message)
+  if (!data || data.length === 0) throw new Error('Öneri güncellenemedi — yetkiniz yok ya da kayıt silinmiş.')
+  return data[0]
+}
+
+export async function deletePromotion(id) {
+  const { data, error } = await requireClient().from('promotions').delete().eq('id', id).select()
+  if (error) throw new Error(error.message)
+  if (!data || data.length === 0) throw new Error('Öneri silinemedi — yetkiniz yok ya da kayıt zaten silinmiş.')
+}
+
+/** Tek uyenin damga bakiyesi; satir yoksa 0. */
+export async function getStampBalance(userId) {
+  const { data, error } = await requireClient()
+    .from('stamp_cards').select('balance').eq('user_id', userId).maybeSingle()
+  if (error) throw new Error(error.message)
+  return data?.balance ?? 0
+}
+
+/** Tum uyelerin bakiyesi: { [user_id]: balance } */
+export async function listStampBalances() {
+  const { data, error } = await requireClient().from('stamp_cards').select('user_id, balance')
+  if (error) throw new Error(error.message)
+  const map = {}
+  for (const r of data ?? []) map[r.user_id] = r.balance ?? 0
+  return map
+}
+
+async function stampRpc(name, args) {
+  const { data, error } = await requireClient().rpc(name, args)
+  if (error) throw new Error(error.message)
+  return data
+}
+
+export const giveStamps = (userId, count, orderId = null, note = null) =>
+  stampRpc('give_stamps', { p_user_id: userId, p_count: count, p_order_id: orderId, p_note: note })
+
+export const redeemStamps = (userId, expectedBalance, orderId = null) =>
+  stampRpc('redeem_stamps', { p_user_id: userId, p_expected_balance: expectedBalance, p_order_id: orderId })
+
+export const adjustStamps = (userId, delta, note) =>
+  stampRpc('adjust_stamps', { p_user_id: userId, p_delta: delta, p_note: note })
+
 /**
  * Upload product image bytes to Supabase Storage bucket "products".
  * Returns the public URL of the uploaded file.

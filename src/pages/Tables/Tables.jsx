@@ -970,12 +970,14 @@ function Tables() {
   // kendisini korur.
   const applyPaymentTx = async (transactionData, scopeGroupLocalId) => {
     const tableId = transactionData.tableId
-    if (payingTableIdsRef.current.has(tableId)) return
+    if (payingTableIdsRef.current.has(tableId)) return false
     payingTableIdsRef.current.add(tableId)
     setPayingTableIds(new Set(payingTableIdsRef.current))
     setPaymentError(null)
     try {
-      await applyPaymentTxInner(transactionData, scopeGroupLocalId)
+      // Dönüş değeri: true = ödeme kaydedildi, false = kaydedilmedi. PaymentModal
+      // damga ödülünü yalnızca kesin sonuca göre iade eder / damga basar.
+      return await applyPaymentTxInner(transactionData, scopeGroupLocalId)
     } finally {
       payingTableIdsRef.current.delete(tableId)
       setPayingTableIds(new Set(payingTableIdsRef.current))
@@ -1105,6 +1107,7 @@ function Tables() {
         // İşlem gerçekten başarılı oldu — ödeme modalını ancak şimdi kapat.
         setPaymentTable(null)
         setPaymentOrder(null)
+        return true
       } catch (e) {
         console.error('[Tables] Failed to save order to DB', e)
         setPaymentError({
@@ -1112,12 +1115,12 @@ function Tables() {
           message: 'Ödeme kaydedilemedi — bağlantı ya da veritabanı hatası oluştu. Tekrar "Tahsil Et"e basmadan önce masayı ve Siparişler sayfasını kontrol edin; aynı tutar iki kez alınabilir.',
         })
       }
-      return
+      return false
     }
 
     // ── Materialized path (partial payment, or closing an order that already
     //    has partial payments) ──
-    if (groups.length === 0) { setPaymentTable(null); setPaymentOrder(null); return }
+    if (groups.length === 0) { setPaymentTable(null); setPaymentOrder(null); return false }
     // Hata mesaji icin: ilk odeme satiri yazilmadan once patladiysa para
     // KAYDEDILMEMISTIR. Eskiden her durumda "tutar kismen kaydedilmis olabilir"
     // deniyordu; kasiyer bunu "parcali odendi" diye okuyordu.
@@ -1348,6 +1351,7 @@ function Tables() {
       // İşlem gerçekten başarılı oldu — ödeme modalını ancak şimdi kapat.
       setPaymentTable(null)
       setPaymentOrder(null)
+      return true
     } catch (e) {
       console.error('[Tables] Failed to record payment', e)
       setPaymentError({
@@ -1356,6 +1360,7 @@ function Tables() {
           ? 'Ödeme işlenirken hata oluştu. Tutar kısmen kaydedilmiş olabilir — tekrar tahsil etmeden önce masayı ve Siparişler sayfasını kontrol edin, aynı tutarı iki kez almayın.'
           : `Ödeme KAYDEDİLMEDİ — masa açık, tutar değişmedi, tekrar deneyebilirsiniz. Sorun sürerse bu mesajı bildirin. (${e?.message ?? e})`,
       })
+      return false
     }
   }
 

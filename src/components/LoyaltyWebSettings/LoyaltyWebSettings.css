@@ -1,0 +1,152 @@
+.lw { display: flex; flex-direction: column; gap: 22px; font-family: var(--font-main); }
+
+.lw-offline {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-card);
+  text-align: center;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.lw-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.lw-block:last-child { border-bottom: none; padding-bottom: 0; }
+.lw-block__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lw-block__title { margin: 0; font-size: 14px; font-weight: 700; color: var(--color-text-primary); }
+
+.lw-muted { margin: 0; font-size: 12px; color: var(--color-text-muted); line-height: 1.45; }
+
+.lw-row { display: flex; gap: 14px; align-items: flex-end; }
+.lw-field { display: flex; flex-direction: column; gap: 6px; }
+.lw-field--grow { flex: 1; min-width: 0; }
+.lw-label { font-size: 12px; font-weight: 600; color: var(--color-text-secondary); }
+
+.lw-input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-input);
+  background: var(--color-bg-page);
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-family: var(--font-main);
+  outline: none;
+  min-width: 0;
+}
+
+.lw-input:focus { border-color: var(--color-accent); }
+.lw-input--short { width: 110px; }
+
+.lw-check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--color-text-primary); cursor: pointer; }
+
+.lw-cats { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.lw-cat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.lw-cat--off { opacity: 0.5; cursor: not-allowed; }
+
+.lw-themes { display: flex; gap: 10px; }
+
+.lw-theme {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-input);
+  font-size: 13px;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.lw-theme--on { border-color: var(--color-accent); background: var(--color-accent-light); font-weight: 600; }
+
+.lw-btn {
+  height: 32px;
+  padding: 0 14px;
+  align-self: flex-start;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-input);
+  background: var(--color-bg-card);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lw-btn:hover:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent); }
+.lw-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.lw-btn--primary { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-bg-card); }
+.lw-btn--primary:hover:not(:disabled) { background: var(--color-accent-hover); color: var(--color-bg-card); }
+.lw-btn--danger:hover:not(:disabled) { border-color: var(--color-danger); color: var(--color-danger); }
+
+.lw-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-input);
+  font-size: 12px;
+}
+
+.lw-banner--ok { background: var(--color-success-light); color: var(--color-success); }
+.lw-banner--error { background: var(--color-danger-light); color: var(--color-danger); }
+
+.lw-promos { display: flex; flex-direction: column; gap: 8px; }
+
+.lw-promo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-card);
+}
+
+.lw-promo--off { opacity: 0.6; }
+
+.lw-promo__order {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--color-bg-page);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+
+.lw-promo__info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; font-size: 12px; color: var(--color-text-secondary); }
+.lw-promo__info strong { font-size: 13px; color: var(--color-text-primary); }
+
+.lw-promo__badge {
+  font-style: normal;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-light);
+  color: var(--color-accent-hover);
+  font-weight: 600;
+}

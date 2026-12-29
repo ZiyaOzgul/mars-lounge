@@ -1,7 +1,16 @@
 import { useState, useRef, useEffect } from 'react'
 import { getAllStaff } from '../../lib/localDb.js'
-import { supabase, isSupabaseReady } from '../../lib/supabase.js'
+import {
+  supabase, isSupabaseReady, getSiteSettings, getStampBalance,
+  giveStamps, redeemStamps, adjustStamps,
+} from '../../lib/supabase.js'
 import { useApp } from '../../context/AppContext.jsx'
+import StampPanel from '../StampPanel/StampPanel.jsx'
+import { showStampToast } from '../StampToast/stampToast.js'
+import {
+  suggestedStampCount, clampStampCount, canRedeem, rewardCandidates,
+  rewardDiscountAmount, isAlreadyStampedError,
+} from '../../lib/stamps.js'
 import DiscountEditor from '../shared/DiscountEditor.jsx'
 import { hasPerm } from '../../lib/permissions.js'
 import { buildDisplayRows } from '../../lib/itemGrouping.js'
@@ -78,36 +87,61 @@ function PaymentModal({
   // durumunu (Tables.jsx applyPaymentTx) yansıtır.
   submitting = false, errorMessage = null,
 }) {
-  const { pointRate, currentUser } = useApp()
+  const { currentUser, isOnline, products, categories } = useApp()
   const canDiscount = hasPerm(currentUser, 'apply_discount')
   const [mode, setMode] = useState('single')
   const [discountEditorOpen, setDiscountEditorOpen] = useState(false)
 
-  // ── Loyalty customer ───────────────────────────────────────────
-  // QR orders carry the member's user_id in Supabase — resolve it to a
-  // profile so the cashier can redeem the customer's points at checkout.
-  const [customer,    setCustomer]    = useState(null)  // { id, name, points }
-  const [pointsUsage, setPointsUsage] = useState(null)  // { points, amount }
-  const [pointsInput, setPointsInput] = useState('')
+  // ── Üye + damga kartı ──────────────────────────────────────────
+  // QR siparişleri üyenin user_id'sini Supabase'te taşır — profile çözülür.
+  // Eski puan (loyalty_points) kullanımı ödeme ekranından KALDIRILDI; veri ve
+  // RPC'ler yerinde duruyor ama arayüzden indirim uygulanamaz.
+  // Hepsi yalnızca ÇEVRİMİÇİYKEN: çevrimdışı ya da üye yoksa panel hiç çıkmaz
+  // ve ödeme eskisi gibi çalışır.
+  const [customer,  setCustomer]  = useState(null)  // { id, name, orderId }
+  const [stampCfg,  setStampCfg]  = useState(null)  // site_settings damga alanları
+  const [stampBalance, setStampBalance] = useState(0)
+  const [stampLoaded,  setStampLoaded]  = useState(false)
+  // null = kasiyer dokunmadı → önerilen değer geçerli (türetilir, efekt gerekmez)
+  const [stampOnEdit,    setStampOnEdit]    = useState(null)
+  const [stampCountEdit, setStampCountEdit] = useState(null)
+  const [reward,     setReward]     = useState(null)  // { itemId, name, amount }
+  const [stampError, setStampError] = useState(null)
   const remoteOrderIds = (partialOrder
     ? [partialOrder.supabaseOrderId]
     : (table.orders ?? []).map(o => o.supabaseOrderId)
   ).filter(id => id != null)
 
   useEffect(() => {
-    if (!isSupabaseReady || remoteOrderIds.length === 0) return
+    if (!isSupabaseReady || !isOnline || remoteOrderIds.length === 0) return
     let mounted = true
     ;(async () => {
       try {
         const client = supabase // profiles_select RLS'i is_staff() ile okumaya izin verir
         const { data: rows } = await client
-          .from('orders').select('user_id').in('id', remoteOrderIds)
-        const uid = rows?.find(r => r.user_id)?.user_id
-        if (!uid) return
+          .from('orders').select('id, user_id').in('id', remoteOrderIds)
+        const row = rows?.find(r => r.user_id)
+        if (!row) return
         const { data: prof } = await client
-          .from('profiles').select('id, full_name, loyalty_points').eq('id', uid).single()
-        if (mounted && prof) {
-          setCustomer({ id: prof.id, name: prof.full_name ?? 'Üye', points: prof.loyalty_points ?? 0 })
+          .from('profiles').select('id, full_name').eq('id', row.user_id).single()
+        if (!mounted || !prof) return
+        setCustomer({ id: prof.id, name: prof.full_name ?? 'Üye', orderId: row.id })
+        // Damga ayarları + bakiye (kart satırı yoksa 0). Başarısızsa panel çıkmaz;
+        // ödeme etkilenmez.
+        try {
+          const cfg = await getSiteSettings()
+          if (!mounted || !cfg?.stamps_enabled) return
+          const bal = await getStampBalance(prof.id)
+          if (!mounted) return
+          setStampCfg({
+            goal: cfg.stamp_goal,
+            label: cfg.stamp_reward_label,
+            categoryIds: cfg.stamp_category_ids ?? [],
+          })
+          setStampBalance(bal)
+          setStampLoaded(true)
+        } catch (e) {
+          console.warn('[PaymentModal] damga bilgisi alınamadı', e)
         }
       } catch (e) {
         console.warn('[PaymentModal] müşteri bilgisi alınamadı', e)
@@ -166,30 +200,34 @@ function PaymentModal({
     (s, m) => s + (Number(m.priceDelta) || 0) * (Number(m.quantity) || 1), 0
   ) || 0)
   const subtotal  = items.reduce((s, i) => s + i.qty * itemUnit(i), 0)
-  const discount  = table.discount?.amount ?? 0
+  const tableDiscount = table.discount?.amount ?? 0
+  const baseFullTotal = Math.max(0, subtotal - tableDiscount)
+
+  // ── Damga ödülü (ücretsiz ürün) ────────────────────────────────
+  // Eski puan indirimi gibi yalnızca sekme akışlarında (Tek / Eşit Böl / Tutar
+  // Gir) geçerli; ürün seçerek ödemede kullanılamaz (ürün bazlı hesap kendi
+  // payını yapıyor ve masa kapanmayabilir → ödül boşa harcanırdı).
+  //
+  // Ödül, masa indirimine EKLENEN bir indirimdir: `discount` = masa indirimi +
+  // ödül. Böylece fullTotal/total/paymentRows, onComplete'e giden discount ve
+  // total, orders.discount ve ciro raporları (net = total) hep aynı tek sayıdan
+  // türer. Tutar: seçilen kalemin TEK adet birim fiyatı, kalan tutarı aşamaz.
+  const selectionOn = itemSel.size > 0 || itemParts.length > 0
+  const activeReward = selectionOn ? null : reward
+  const rewardItem = activeReward ? items.find(i => i.id === activeReward.itemId && !i.paid) : null
+  const rewardAmount = rewardItem
+    ? rewardDiscountAmount(
+        itemUnit(rewardItem),
+        baseFullTotal - Math.min(Math.max(Number(alreadyPaid) || 0, 0), baseFullTotal),
+      )
+    : 0
+  const discount  = Math.round((tableDiscount + rewardAmount) * 100) / 100
   const fullTotal = Math.max(0, subtotal - discount)
   // Amount still owed — prior partial payments are already collected
   const paidSoFar = Math.min(Math.max(Number(alreadyPaid) || 0, 0), fullTotal)
   const total     = Math.round(Math.max(0, fullTotal - paidSoFar) * 100) / 100
+  const payableTotal = total
 
-  // ── Points redemption math ─────────────────────────────────────
-  // Item-selection payments do their own per-item accounting, so points
-  // are only honored in the mode-tab flows (Tek / Eşit Böl / Tutar Gir).
-  const rate = Number(pointRate) > 0 ? Number(pointRate) : 1
-  const selectionOn = itemSel.size > 0 || itemParts.length > 0
-  const activePointsUsage = selectionOn ? null : pointsUsage
-  const pointsAmount = activePointsUsage?.amount ?? 0
-  const payableTotal = Math.round(Math.max(0, total - pointsAmount) * 100) / 100
-  const maxUsablePoints = customer ? Math.min(customer.points, Math.floor(total / rate)) : 0
-
-  const applyPoints = () => {
-    if (!customer) return
-    const n = Math.floor(Number(String(pointsInput).replace(',', '.')))
-    const pts = Math.min(Number.isFinite(n) && n > 0 ? n : maxUsablePoints, maxUsablePoints)
-    if (pts <= 0) return
-    setPointsUsage({ points: pts, amount: Math.round(pts * rate * 100) / 100 })
-    setPointsInput('')
-  }
   // Item mode charges the GROSS item price (proportional discount folded in)
   // so selecting every item adds up to the payable total.
   const grossFactor = subtotal > 0 ? fullTotal / subtotal : 1
@@ -269,20 +307,12 @@ function PaymentModal({
       }
       return rows
     }
-    // Points cover part (or all) of the bill as their own payment row;
-    // the mode rows below only need to collect the remainder.
-    const pointsRow = activePointsUsage && customer ? {
-      amount: activePointsUsage.amount,
-      payment_method: 'points',
-      payer_label: `Puan — ${customer.name}`.slice(0, 200),
-    } : null
-    const withPoints = (rows) => (pointsRow ? [pointsRow, ...rows] : rows)
     if (mode === 'single') {
-      if (payableTotal <= 0) return withPoints([])
-      return withPoints([{ amount: payableTotal, payment_method: singleMethod }])
+      if (payableTotal <= 0) return []
+      return [{ amount: payableTotal, payment_method: singleMethod }]
     }
     if (mode === 'split') {
-      if (payableTotal <= 0) return withPoints([])
+      if (payableTotal <= 0) return []
       if (splitCount <= 0) return []
       const base = Math.floor((payableTotal / splitCount) * 100) / 100
       const rows = []
@@ -292,14 +322,14 @@ function PaymentModal({
         acc += base
       }
       rows.push({ amount: Math.round((payableTotal - acc) * 100) / 100, payment_method: splitMethod, payer_label: `Kişi ${splitCount}` })
-      return withPoints(rows)
+      return rows
     }
     if (mode === 'custom') {
-      return withPoints(customDrafts.map(d => ({
+      return customDrafts.map(d => ({
         amount: Number(d.amount),
         payment_method: d.method,
         payer_label: d.label || null,
-      })))
+      }))
     }
     return []
   }
@@ -343,6 +373,35 @@ function PaymentModal({
   const canComplete = sadeceKapat || (!commitOverflow && commitAmount > 0 && (
     selectionActive || mode !== 'single' || singleMethod !== 'cash' || enteredAmount >= payableTotal
   ) && (!hasVeresiye || trimmedVeresiyeName.length > 0))
+
+  // ── Damga: türetilen değerler ──────────────────────────────────
+  // Panel yalnızca çevrimiçi + üye + damga açık + bilgiler yüklendiyse görünür.
+  const stampsActive = !!(customer && stampCfg && stampLoaded && isOnline)
+  const stampGoal = stampCfg?.goal ?? 0
+  const stampLabel = stampCfg?.label ?? ''
+  // Sayım yalnızca ÜYENİN siparişindeki kalemlerden (masada başka misafirlerin
+  // grupları olabilir); grup bulunamazsa tüm kalemler.
+  const memberItems = !stampsActive ? [] : (partialOrder
+    ? items
+    : ((table.orders ?? []).find(o => o.supabaseOrderId === customer.orderId)?.items ?? items))
+  const suggestedStamps = stampsActive
+    ? suggestedStampCount(memberItems, products, categories, stampCfg.categoryIds)
+    : 0
+  const stampCountNow = stampCountEdit ?? suggestedStamps
+  const stampOnNow = stampOnEdit ?? (suggestedStamps > 0)
+  // Bölünmüş / kısmi ödeme kararı: damga, üye siparişi başına BİR kez (sunucu da
+  // order_id başına tek olay kabul ediyor) ve yalnızca bu ödeme hesabı
+  // KAPATIYORSA (willClose) basılır. Kısmi tahsilatta (hesap açık kalıyorsa)
+  // ertelenir; hesap kapanırken tüm sipariş kalemleri sayılır.
+  const stampsDeferred = !willClose
+  const rewardCandidateList = stampsActive
+    ? rewardCandidates(unpaidItems, products, categories, stampCfg.categoryIds)
+        .map(i => ({ id: i.id, name: i.name, unit: itemUnit(i) }))
+    : []
+  // Ödül uygulanmışsa ödeme hesabı kapatmak ZORUNDA (kısmi tahsilatta ödül
+  // sonraki modalda kaybolur: indirim masa durumuna yazılmıyor).
+  const rewardNeedsClose = !!rewardItem && !willClose
+  const canCompleteFinal = canComplete && !rewardNeedsClose
 
   // ── Handlers ───────────────────────────────────────────────────
   const handleNumpad = (key) => {
@@ -438,37 +497,46 @@ function PaymentModal({
     if (errorMessage) completedRef.current = false
   }, [errorMessage])
   const handleComplete = async () => {
-    if (!canComplete || completedRef.current || submitting) return
+    if (!canCompleteFinal || completedRef.current || submitting) return
     completedRef.current = true
 
-    // Redeeming points: deduct from the member's balance FIRST, with an
-    // optimistic lock on the balance we displayed — a concurrent spend from
-    // another device makes the update match 0 rows instead of overdrafting.
-    if (activePointsUsage && customer) {
+    // Damga kartı — ödeme akışından tamamen AYRI tutulur: hiçbir damga/RPC hatası
+    // ödemeyi bloklamaz, geciktirmez ya da geri almaz; hatalar syncHealth'e
+    // (OTURUM SORUNU bandı) gitmez, yalnızca bildirim olarak gösterilir.
+    // Modal başarılı ödemeden sonra kapanır — bu yüzden gereken her değer
+    // burada yerel sabitlere alınır.
+    const member = stampsActive ? customer : null
+    const goalNow = stampGoal
+    const willCloseNow = willClose
+    const giveCount = stampOnNow ? clampStampCount(stampCountNow) : 0
+    let redeemed = false
+
+    // Ücretsiz ürün: ÖDEMEDEN ÖNCE, ekranda görünen bakiyeyle (iyimser kilit).
+    // Başarısızsa indirim uygulanmaz, ödeme tamamlanmaz.
+    if (member && activeReward && rewardItem) {
       try {
-        if (!supabase) throw new Error('Supabase yapılandırılmamış')
-        // SECURITY DEFINER RPC — personel yetkisiyle, iyimser kilitle düşer
-        // (bakiye ekranda görünenden farklıysa 'bakiye değişti' fırlatır)
-        const { error } = await supabase.rpc('redeem_loyalty_points', {
-          p_user_id:          customer.id,
-          p_points:           activePointsUsage.points,
-          p_expected_balance: customer.points,
-        })
-        if (error) throw error
+        const newBal = await redeemStamps(member.id, stampBalance, member.orderId)
+        redeemed = true
+        setStampBalance(Number(newBal))
       } catch (e) {
-        console.error('[PaymentModal] puan düşülemedi', e)
+        console.error('[PaymentModal] damga ödülü kullanılamadı', e)
         completedRef.current = false
-        setPointsUsage(null)
-        alert('Puan kullanılamadı — müşteri bakiyesi değişmiş veya bağlantı yok. Puansız devam edebilirsiniz.')
+        setReward(null)
+        setStampError(`Ödül kullanılamadı: ${e?.message ?? e}. Bakiye değişmiş olabilir; ödül uygulanmadan devam edebilirsiniz.`)
+        getStampBalance(member.id).then(b => setStampBalance(b)).catch(() => {})
         return
       }
     }
 
-    // Mixed methods (including a points row) collapse to 'split',
-    // same as Tutar Gir does.
+    // Mixed methods collapse to 'split', same as Tutar Gir does.
     const selMethods = new Set(paymentsToCommit.map(r => r.payment_method))
     const selMethod = selMethods.size === 1 ? [...selMethods][0] : 'split'
-    onComplete({
+    // Ödemenin kaydedilip kaydedilmediği onComplete'in dönüşünden anlaşılır
+    // (Tables.jsx: true = kaydedildi, false = kaydedilmedi). Hatayı kendi içinde
+    // yakalayıp göstermesi nedeniyle promise reddedilmez.
+    let paid
+    try {
+      paid = await onComplete({
       tableId:          table.id,
       tableName:        table.name,
       supabaseOrderId:  partialOrder ? (partialOrder.supabaseOrderId ?? null) : (table.orderId ?? null),
@@ -491,7 +559,47 @@ function PaymentModal({
       fullTotal,
       closedAt:         new Date().toISOString(),
       waiterName:       selectedWaiter || null,
-    })
+      })
+    } catch (e) {
+      console.error('[PaymentModal] onComplete beklenmedik şekilde hata verdi', e)
+      paid = false
+    }
+
+    // Ödeme kaydedilmedi → kasiyer tekrar deneyebilsin + harcanan ödülü iade et.
+    if (paid === false) {
+      completedRef.current = false
+      if (redeemed && member) {
+        try {
+          const b = await adjustStamps(member.id, goalNow, 'Ödeme tamamlanamadı — ödül iadesi')
+          setStampBalance(Number(b))
+          showStampToast(`Ödeme tamamlanamadı; ${member.name} için ${goalNow} damga iade edildi. Tekrar deneyebilirsiniz.`, 'info')
+        } catch (e) {
+          console.error('[PaymentModal] ödül iadesi başarısız', e)
+          setReward(null)
+          getStampBalance(member.id).then(b => setStampBalance(b)).catch(() => {})
+          showStampToast(`Ödeme tamamlanamadı ve ödül iadesi YAPILAMADI. ${member.name} için Üyeler sayfasından "Düzelt" ile ${goalNow} damga ekleyin. (${e?.message ?? e})`, 'error')
+        }
+      }
+      return
+    }
+
+    // Ödeme başarılı → damga bas (en iyi çaba; ödemeyi ASLA etkilemez).
+    if (paid === true && member && giveCount > 0 && willCloseNow && member.orderId != null) {
+      try {
+        const bal = await giveStamps(member.id, giveCount, member.orderId, null)
+        showStampToast(
+          `${member.name}: +${giveCount} damga (${bal} / ${goalNow})${Number(bal) >= goalNow ? ' — ödül hazır!' : ''}`,
+          'success',
+        )
+      } catch (e) {
+        if (isAlreadyStampedError(e?.message)) {
+          showStampToast(`${member.name}: bu siparişe zaten damga basılmış.`, 'info')
+        } else {
+          console.error('[PaymentModal] damga basılamadı', e)
+          showStampToast(`Ödeme alındı ama damga basılamadı (${e?.message ?? e}). Üyeler sayfasından elle ekleyebilirsiniz.`, 'error')
+        }
+      }
+    }
   }
 
   // Minted once per modal open — impure call in render would regenerate it
@@ -672,7 +780,7 @@ function PaymentModal({
                 <span>Ara Toplam</span>
                 <span>₺{subtotal.toFixed(2)}</span>
               </div>
-              {discount > 0 && !discountEditorOpen && (
+              {tableDiscount > 0 && !discountEditorOpen && (
                 <div className="pm-totals__row pm-totals__row--discount">
                   <button
                     className="pm-totals__discount-label"
@@ -682,7 +790,7 @@ function PaymentModal({
                     {table.discount?.label ?? 'İndirim'}
                   </button>
                   <span className="pm-totals__discount-value">
-                    – ₺{discount.toFixed(2)}
+                    – ₺{tableDiscount.toFixed(2)}
                     {canDiscount && <button
                       className="pm-totals__discount-remove"
                       title="İndirimi kaldır"
@@ -691,7 +799,13 @@ function PaymentModal({
                   </span>
                 </div>
               )}
-              {canDiscount && discount === 0 && !discountEditorOpen && (
+              {rewardAmount > 0 && (
+                <div className="pm-totals__row pm-totals__row--discount">
+                  <span>Damga ödülü{rewardItem ? ` — ${rewardItem.name}` : ''}</span>
+                  <span className="pm-totals__discount-value">– ₺{rewardAmount.toFixed(2)}</span>
+                </div>
+              )}
+              {canDiscount && tableDiscount === 0 && !discountEditorOpen && (
                 <button className="pm-totals__add-discount" onClick={() => setDiscountEditorOpen(true)}>
                   + İndirim Ekle
                 </button>
@@ -719,56 +833,32 @@ function PaymentModal({
             <div className="pm-amount-card">
               <span className="pm-amount-label">ÖDENECEK TOPLAM</span>
               <span className="pm-amount-value">₺{payableTotal.toLocaleString('tr-TR', { minimumFractionDigits: 2 })}</span>
-              {pointsAmount > 0 && (
-                <span className="pm-amount-points">
-                  <s>₺{total.toLocaleString('tr-TR', { minimumFractionDigits: 2 })}</s>
-                  {' '}· {activePointsUsage.points} puan (−{fmt(pointsAmount)})
-                </span>
-              )}
             </div>
 
-            {/* Üye / puan kullanımı */}
-            {customer && (
-              <div className="pm-customer">
-                <div className="pm-customer__row">
-                  <span className="pm-customer__avatar">
-                    {(customer.name || 'Ü').charAt(0).toUpperCase()}
-                  </span>
-                  <div className="pm-customer__info">
-                    <strong>{customer.name}</strong>
-                    <span>{customer.points} puan · {fmt(customer.points * rate)} değerinde</span>
-                  </div>
-                  <span className="pm-customer__badge">Üye</span>
-                </div>
-                {selectionOn ? (
-                  <p className="pm-customer__hint">Puan kullanımı ürün seçimiyle birlikte kullanılamaz.</p>
-                ) : activePointsUsage ? (
-                  <div className="pm-customer__applied">
-                    <span>{activePointsUsage.points} puan uygulandı</span>
-                    <strong>− {fmt(activePointsUsage.amount)}</strong>
-                    <button title="Puan kullanımını kaldır" onClick={() => setPointsUsage(null)}>✕</button>
-                  </div>
-                ) : maxUsablePoints > 0 ? (
-                  <div className="pm-customer__use">
-                    <input
-                      type="number"
-                      min="1"
-                      max={maxUsablePoints}
-                      value={pointsInput}
-                      onChange={e => setPointsInput(e.target.value)}
-                      placeholder={String(maxUsablePoints)}
-                    />
-                    <button className="pm-customer__max" onClick={() => setPointsInput(String(maxUsablePoints))}>
-                      Maks
-                    </button>
-                    <button className="pm-customer__apply" onClick={applyPoints}>
-                      Puan Kullan
-                    </button>
-                  </div>
-                ) : (
-                  <p className="pm-customer__hint">Kullanılabilir puan yok.</p>
-                )}
-              </div>
+            {/* Üye damga kartı (yalnızca çevrimiçi + üye + damga açıkken) */}
+            {stampsActive && (
+              <StampPanel
+                memberName={customer.name}
+                balance={stampBalance}
+                goal={stampGoal}
+                rewardLabel={stampLabel}
+                categoriesEmpty={(stampCfg.categoryIds ?? []).length === 0}
+                suggested={suggestedStamps}
+                stampOn={stampOnNow}
+                onStampOn={setStampOnEdit}
+                stampCount={stampCountNow}
+                onStampCount={setStampCountEdit}
+                stampsDeferred={stampsDeferred}
+                canRedeem={canRedeem(stampBalance, stampGoal)}
+                rewardBlocked={selectionOn}
+                rewardNeedsClose={rewardNeedsClose}
+                candidates={rewardCandidateList}
+                reward={rewardItem ? { name: rewardItem.name, amount: rewardAmount } : null}
+                onPickReward={(c) => { setStampError(null); setReward({ itemId: c.id }) }}
+                onClearReward={() => setReward(null)}
+                error={stampError}
+                disabled={submitting}
+              />
             )}
 
             {/* Kasiyer */}
@@ -1048,9 +1138,9 @@ function PaymentModal({
             </div>
 
             <button
-              className={`pm-complete-btn ${(!canComplete || submitting) ? 'pm-complete-btn--disabled' : ''}`}
+              className={`pm-complete-btn ${(!canCompleteFinal || submitting) ? 'pm-complete-btn--disabled' : ''}`}
               onClick={handleComplete}
-              disabled={!canComplete || submitting}
+              disabled={!canCompleteFinal || submitting}
             >
               {submitting ? 'İşleniyor…' : (sadeceKapat ? 'Masayı Kapat' : (willClose ? 'Tahsil & Kapat' : 'Tahsil Et'))}
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">

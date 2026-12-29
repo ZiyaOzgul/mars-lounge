@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
-import { useApp } from '../../context/AppContext.jsx'
-import { listMembers, setMemberPoints, deleteMember } from '../../lib/supabase.js'
+import {
+  listMembers, deleteMember, listStampBalances, getSiteSettings, giveStamps, adjustStamps,
+} from '../../lib/supabase.js'
+import { STAMP_MAX_PER_GIVE } from '../../lib/stamps.js'
 import ConfirmModal from '../../components/ConfirmModal/ConfirmModal.jsx'
 import './Members.css'
 
@@ -15,12 +17,6 @@ const IconRefresh = () => (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
     <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
-  </svg>
-)
-const IconPencil = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
   </svg>
 )
 const IconTrash = () => (
@@ -47,10 +43,6 @@ const IconStar = () => (
 
 // ── Helpers ────────────────────────────────────────────────────────
 
-function fmtCurrency(n) {
-  return '₺' + Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
 function fmtJoinDate(iso) {
   if (!iso) return '—'
   const d = new Date(iso)
@@ -61,15 +53,18 @@ function fmtJoinDate(iso) {
 // ── Main Component ─────────────────────────────────────────────────
 
 function Members() {
-  const { pointRate } = useApp()
   const [members,     setMembers]     = useState([])
   const [searchQuery, setSearchQuery] = useState('')
   const [loading,     setLoading]     = useState(true)
   const [error,       setError]       = useState('')
   const [isOnline,    setIsOnline]    = useState(navigator.onLine)
 
-  const [editingUid, setEditingUid] = useState(null)
-  const [editValue,  setEditValue]  = useState('')
+  // Damga kartı: bakiyeler (stamp_cards, satır yoksa 0) + kasanın belirlediği hedef.
+  // Eski puan düzenleme arayüzü kaldırıldı (veri/RPC yerinde duruyor).
+  const [balances,   setBalances]   = useState({}) // uid -> balance
+  const [stampGoal,  setStampGoal]  = useState(null)
+  const [stampLabel, setStampLabel] = useState('')
+  const [editor,     setEditor]     = useState(null) // { uid, kind: 'give'|'adjust', amount, note }
   const [savingUid,  setSavingUid]  = useState(null)
   const [rowError,   setRowError]   = useState({}) // uid -> message
 
@@ -83,6 +78,15 @@ function Members() {
     try {
       const data = await listMembers()
       setMembers(data)
+      // Damga bilgisi yan veri: alınamazsa üye listesi yine de gösterilir.
+      try {
+        const [bal, cfg] = await Promise.all([listStampBalances(), getSiteSettings()])
+        setBalances(bal)
+        setStampGoal(cfg?.stamp_goal ?? null)
+        setStampLabel(cfg?.stamp_reward_label ?? '')
+      } catch (e) {
+        console.warn('[Members] damga bilgisi alınamadı', e)
+      }
     } catch (e) {
       setError(e.message || 'Üyeler yüklenemedi.')
     } finally {
@@ -113,33 +117,39 @@ function Members() {
       )
     : members
 
-  function startEdit(member) {
-    setEditingUid(member.uid)
-    setEditValue(String(member.points ?? 0))
+  function openEditor(member, kind) {
+    setEditor({ uid: member.uid, kind, amount: kind === 'give' ? '1' : '', note: '' })
     setRowError(prev => ({ ...prev, [member.uid]: '' }))
   }
 
-  function cancelEdit() {
-    setEditingUid(null)
-    setEditValue('')
-  }
+  function closeEditor() { setEditor(null) }
 
-  async function saveEdit(member) {
-    const parsed = Number(editValue)
-    if (!Number.isInteger(parsed) || parsed < 0) {
-      setRowError(prev => ({ ...prev, [member.uid]: 'Geçerli bir tam sayı girin (0 veya üzeri).' }))
-      return
+  // Damga ekle / düzelt: sunucu RPC'si döndürdüğü yeni bakiyeyle satırı günceller.
+  async function saveEditor(member) {
+    if (!editor || editor.uid !== member.uid) return
+    const fail = (msg) => setRowError(prev => ({ ...prev, [member.uid]: msg }))
+    const amount = Number(editor.amount)
+    const note = editor.note.trim()
+    if (editor.kind === 'give') {
+      if (!Number.isInteger(amount) || amount < 1 || amount > STAMP_MAX_PER_GIVE) {
+        return fail(`Damga sayısı 1-${STAMP_MAX_PER_GIVE} arasında olmalı.`)
+      }
+    } else {
+      if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 50) {
+        return fail('Düzeltme 0 olamaz ve en fazla ±50 olabilir.')
+      }
+      if (!note) return fail('Düzeltme için açıklama zorunlu.')
     }
-    const prevPoints = member.points
-    setEditingUid(null)
     setSavingUid(member.uid)
-    setMembers(list => list.map(m => (m.uid === member.uid ? { ...m, points: parsed } : m)))
     try {
-      await setMemberPoints(member.uid, parsed)
+      const newBalance = editor.kind === 'give'
+        ? await giveStamps(member.uid, amount, null, note || null)
+        : await adjustStamps(member.uid, amount, note)
+      setBalances(prev => ({ ...prev, [member.uid]: Number(newBalance) }))
       setRowError(prev => ({ ...prev, [member.uid]: '' }))
+      setEditor(null)
     } catch (e) {
-      setMembers(list => list.map(m => (m.uid === member.uid ? { ...m, points: prevPoints } : m)))
-      setRowError(prev => ({ ...prev, [member.uid]: e.message || 'Puan güncellenemedi.' }))
+      fail(e.message || 'Damga işlemi yapılamadı.')
     } finally {
       setSavingUid(null)
     }
@@ -195,7 +205,7 @@ function Members() {
         <div className="mm-offline">
           <div className="mm-offline__title">Bu sayfa çevrimiçi bağlantı gerektirir</div>
           <p className="mm-offline__sub">
-            Üye listesi ve puan işlemleri sunucudaki bir Edge Function üzerinden yürütülür.
+            Üye listesi ve damga işlemleri sunucudaki bir Edge Function üzerinden yürütülür.
             Bağlantı kurulduğunda liste otomatik olarak yüklenecektir.
           </p>
         </div>
@@ -212,7 +222,7 @@ function Members() {
             <div className="mm-table__head">
               <span>ÜYE</span>
               <span>KAYIT TARİHİ</span>
-              <span>PUAN</span>
+              <span>DAMGA</span>
               <span>İŞLEMLER</span>
             </div>
 
@@ -225,8 +235,9 @@ function Members() {
             ) : (
               filtered.map(member => {
                 const initials = (member.fullName || member.email || '?').charAt(0).toUpperCase()
-                const isEditing = editingUid === member.uid
-                const points = member.points ?? 0
+                const isEditing = editor?.uid === member.uid
+                const balance = balances[member.uid] ?? 0
+                const rewardReady = stampGoal != null && balance >= stampGoal
 
                 return (
                   <div key={member.uid} className="mm-table__row">
@@ -243,43 +254,68 @@ function Members() {
                     </div>
 
                     <div className="mm-table__cell mm-table__cell--points">
-                      {isEditing ? (
-                        <div className="mm-points-edit">
+                      <div className="mm-points-display">
+                        <div className="mm-points-info">
+                          <span className="mm-points-badge">
+                            <IconStar /> {stampGoal != null ? `${balance} / ${stampGoal}` : balance}
+                          </span>
+                          {rewardReady && (
+                            <span className="mm-reward-badge">Ödül hazır{stampLabel ? ` — ${stampLabel}` : ''}</span>
+                          )}
+                        </div>
+                        {!isEditing && (
+                          <div className="mm-stamp-actions">
+                            <button
+                              className="mm-stamp-btn"
+                              onClick={() => openEditor(member, 'give')}
+                              disabled={savingUid === member.uid}
+                            >
+                              Damga ekle
+                            </button>
+                            <button
+                              className="mm-stamp-btn"
+                              onClick={() => openEditor(member, 'adjust')}
+                              disabled={savingUid === member.uid}
+                            >
+                              Düzelt
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      {isEditing && (
+                        <div className="mm-stamp-form">
                           <input
                             className="mm-points-input"
                             type="number"
-                            min="0"
                             step="1"
-                            value={editValue}
-                            onChange={e => setEditValue(e.target.value)}
+                            min={editor.kind === 'give' ? 1 : -50}
+                            max={editor.kind === 'give' ? STAMP_MAX_PER_GIVE : 50}
+                            value={editor.amount}
+                            placeholder={editor.kind === 'give' ? 'Adet' : '±'}
+                            onChange={e => setEditor(ed => ({ ...ed, amount: e.target.value }))}
                             autoFocus
                             onKeyDown={e => {
-                              if (e.key === 'Enter') saveEdit(member)
-                              if (e.key === 'Escape') cancelEdit()
+                              if (e.key === 'Enter') saveEditor(member)
+                              if (e.key === 'Escape') closeEditor()
                             }}
                           />
-                          <button className="mm-points-btn mm-points-btn--save" title="Kaydet" onClick={() => saveEdit(member)}>
+                          <input
+                            className="mm-stamp-note"
+                            type="text"
+                            maxLength={120}
+                            value={editor.note}
+                            placeholder={editor.kind === 'give' ? 'Not (isteğe bağlı)' : 'Açıklama (zorunlu)'}
+                            onChange={e => setEditor(ed => ({ ...ed, note: e.target.value }))}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') saveEditor(member)
+                              if (e.key === 'Escape') closeEditor()
+                            }}
+                          />
+                          <button className="mm-points-btn mm-points-btn--save" title="Kaydet" onClick={() => saveEditor(member)} disabled={savingUid === member.uid}>
                             <IconCheck />
                           </button>
-                          <button className="mm-points-btn mm-points-btn--cancel" title="İptal" onClick={cancelEdit}>
+                          <button className="mm-points-btn mm-points-btn--cancel" title="İptal" onClick={closeEditor}>
                             <IconX />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="mm-points-display">
-                          <div className="mm-points-info">
-                            <span className="mm-points-badge">
-                              <IconStar /> {points}
-                            </span>
-                            <span className="mm-points-value">≈ {fmtCurrency(points * pointRate)}</span>
-                          </div>
-                          <button
-                            className="mm-action-btn"
-                            title="Puanı Düzenle"
-                            onClick={() => startEdit(member)}
-                            disabled={savingUid === member.uid}
-                          >
-                            <IconPencil />
                           </button>
                         </div>
                       )}

@@ -674,29 +674,6 @@
   margin: 8px 0 12px;
 }
 
-.st-point-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.st-point-label {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  flex-shrink: 0;
-}
-
-.st-point-input {
-  width: 90px;
-}
-
-.st-point-suffix {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-}
-
 .st-quick-actions {
   margin-top: 8px;
   display: flex;

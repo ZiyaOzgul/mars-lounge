@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { useApp } from "../../context/AppContext.jsx";
 import useOnlineStatus from "../../hooks/useOnlineStatus.js";
 import ConfirmModal from "../../components/ConfirmModal/ConfirmModal.jsx";
+import LoyaltyWebSettings from "../../components/LoyaltyWebSettings/LoyaltyWebSettings.jsx";
 import { imageSrc } from "../../lib/imageSrc.js";
 import { getOfflineCredential } from "../../lib/localDb.js";
 import { verifyPassword } from "../../lib/offlineAuth.js";
@@ -44,6 +45,20 @@ const IconTag = () => (
   >
     <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
     <line x1="7" y1="7" x2="7.01" y2="7" />
+  </svg>
+);
+const IconStar = () => (
+  <svg
+    width="18"
+    height="18"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
   </svg>
 );
 const IconGear = () => (
@@ -336,6 +351,7 @@ const SUB_NAV = [
   { id: "cafe", label: "Cafe Bilgileri", Icon: IconBriefcase },
   { id: "tables", label: "Masa Yönetimi", Icon: IconGrid },
   { id: "categories", label: "Menü Kategorileri", Icon: IconTag },
+  { id: "loyalty", label: "Sadakat ve Web", Icon: IconStar },
   { id: "connection", label: "Bağlantı Durumu", Icon: IconWifi },
   { id: "system", label: "Sistem", Icon: IconGear },
 ];
@@ -786,8 +802,7 @@ function Settings() {
     resetAllData,
     resetOnlineData,
     syncLogs,
-    pointRate,
-    setPointRatePersist,
+    products,
     currentUser,
   } = useApp();
   const { isOnline } = useOnlineStatus();
@@ -809,6 +824,7 @@ function Settings() {
     cafe: useRef(null),
     tables: useRef(null),
     categories: useRef(null),
+    loyalty: useRef(null),
     connection: useRef(null),
     system: useRef(null),
   };
@@ -1344,6 +1360,21 @@ function Settings() {
             />
 
             {/* ── 4. Bağlantı Durumu ── */}
+            {/* ── Sadakat ve Web (damga kartı, web teması, web önerileri) ── */}
+            <div ref={sectionRefs.loyalty} className="settings-card">
+              <h2 className="settings-card__title">
+                <span className="settings-card__title-icon">
+                  <IconStar />
+                </span>
+                Sadakat ve Web
+              </h2>
+              <LoyaltyWebSettings
+                isOnline={isOnline}
+                categories={categories}
+                products={products}
+              />
+            </div>
+
             <div ref={sectionRefs.connection} className="settings-card">
               <h2 className="settings-card__title">
                 <span className="settings-card__title-icon">
@@ -1466,27 +1497,6 @@ function Settings() {
               </div>
 
               <div className="st-sistem-grid">
-                <div>
-                  <label className="settings-label">Mars Lounge Puanı</label>
-                  <p className="st-point-desc">
-                    QR menüden sipariş veren üyeler, siparişleri ödendiğinde
-                    ürünlerin puan değeri kadar puan kazanır. Kazanılan puanlar
-                    ödeme ekranında indirim olarak kullanılabilir. 1 puanın TL
-                    karşılığını buradan belirleyin.
-                  </p>
-                  <div className="st-point-row">
-                    <span className="st-point-label">1 Puan =</span>
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="0.5"
-                      className="settings-input st-point-input"
-                      value={pointRate}
-                      onChange={(e) => setPointRatePersist(e.target.value)}
-                    />
-                    <span className="st-point-suffix">₺</span>
-                  </div>
-                </div>
                 <div>
                   <label className="settings-label">Hızlı İşlemler</label>
                   <div className="st-quick-actions">
