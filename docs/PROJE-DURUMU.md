@@ -705,6 +705,51 @@ kaydı. Sunucu tarafında `day_closures` için staff UPDATE politikası eklenirs
 eski sürüm de bir dakika içinde kendiliğinden düzelir. Bu bir şema değişikliği
 ve kullanıcı onayı gerekir.
 
+### Müşteri kendini yönetici yapabiliyordu + damga kartı şeması (29 Aralık 2026)
+
+İki göç canlıya uygulandı (`supabase/migrations/20261229102246_*` ve
+`20261229102319_*`; sürüm numaraları canlıdaki `schema_migrations` ile aynı).
+
+**Güvenlik açığı (kapatıldı).** İkisi de yalnızca herkese açık anon anahtarla
+kullanılabiliyordu:
+
+1. `handle_new_user` rolü kayıt metadatasından alıyordu —
+   `signUp({ options: { data: { role: 'admin' } } })` yapan herkes admin
+   profiliyle doğuyordu. Artık rol her zaman `customer`.
+2. `profiles_update` politikası kullanıcının kendi satırına izin veriyor ama
+   kolon sınırı yoktu; müşteri kendi `role`, `permissions`, `loyalty_points`
+   alanlarını değiştirebiliyordu (`role='admin'` → `is_staff()` → tüm
+   siparişler, ürünler, üyeler). Artık `authenticated` yalnızca `full_name`
+   ve `phone` kolonlarını güncelleyebilir.
+
+Kırılan bir şey yok: kasa ve web `profiles`'ı yalnızca okuyor; puan
+tetikleyicileri ve `redeem_loyalty_points` SECURITY DEFINER; personel
+hesapları `staff-admin` (service role) ile açılıyor. Mobil admin
+uygulamasındaki rol/izin değiştirme düğmeleri zaten çalışmıyordu (RLS
+başkasının satırını sessizce eliyordu); artık açık hata veriyorlar. Mobil
+admin kullanılmıyor (kullanıcı, 29 Aralık) — yönetim kasadan yapılıyor.
+
+**Açık soru:** 7 Aralık'ta kayıt metadatasında `role: 'admin'` ile açılmış bir
+yönetici hesabı var (id `06aeba06…`, gmail). 10 Aralık'ta masa 6'dan iki
+normal QR siparişi vermiş. Kasanın personel ekranı yalnızca garson açabildiği
+için ya elle yapılmış ya da bu açıkla açılmış. Kullanıcıya soruldu; tanınmıyorsa
+`update profiles set role='customer'` ile düşürülmeli.
+
+**Yeni şema (damga kartı, web önerileri, site ayarları).** Mevcut tablolara
+dokunulmadı.
+- `site_settings` (tek satır): `stamps_enabled`, `stamp_goal`,
+  `stamp_reward_label`, `stamp_category_ids`, `web_theme` (`none`/`winter`).
+  Herkes okur, personel günceller.
+- `promotions`: web menüsünde açılışta gösterilen ürün önerileri. Herkes okur,
+  personel yazar.
+- `stamp_cards` + `stamp_events` (defter): yalnızca `give_stamps`,
+  `redeem_stamps`, `adjust_stamps` fonksiyonlarıyla yazılır (hepsi
+  `is_staff()` kontrolü yapar). Aynı siparişe iki kez damga basılamaz
+  (kısmi unique index), ödül iyimser kilitle kullanılır (ekrandaki bakiye
+  değiştiyse hiçbir şey düşmez), bakiye eksiye düşemez.
+- Göç, canlıda tek işlem içinde 31 kontrolle denendi ve geri alındı, sonra
+  uygulandı.
+
 ### Açık kalan mimari soru: kaynak Supabase mi olmalı
 
 Üç uygulama (masaüstü kasa, QR menü, mobil) aynı Supabase'e bağlı. Öneri,
@@ -766,6 +811,9 @@ düzenlemenin kapanması kasa için davranış değişikliği.
       takılı kapanışı (id 127) güncellemeden düzelir ve kırmızı uyarı kalkar.
       Şema değişikliği, kullanıcı onayı bekliyor; bkz. "Kalkmayan kırmızı
       OTURUM SORUNU".
+- [ ] **`06aeba06…` yönetici hesabı** (29 Aralık 2026) — kayıt metadatasıyla
+      admin olmuş; tanınmıyorsa `customer`'a düşürülecek. Bkz. "Müşteri
+      kendini yönetici yapabiliyordu".
 
 ## Bu projede öğrenilen çalışma kuralları
 
